@@ -26,7 +26,7 @@ them in the order that's felt soonest, and verifies the result in a real browser
 ## Install
 
 ```bash
-git clone https://github.com/<you>/ui-polish.git ~/.claude/skills/ui-polish
+git clone https://github.com/parthbhodia/ui-polish.git ~/.claude/skills/ui-polish
 ```
 
 Then in Claude Code: `/ui-polish`, or just describe the problem — "this app
