@@ -26,8 +26,12 @@ them in the order that's felt soonest, and verifies the result in a real browser
 ## Install
 
 ```bash
-git clone https://github.com/parthbhodia/ui-polish.git ~/.claude/skills/ui-polish
+git clone https://github.com/parthbhodia/ui-polish-skill.git ~/.claude/skills/ui-polish
 ```
+
+(The repo is named `ui-polish-skill`; clone it into a `ui-polish` directory so
+the skill loads under that name — Claude Code identifies a skill by its
+directory, not the repo it came from.)
 
 Then in Claude Code: `/ui-polish`, or just describe the problem — "this app
 feels unfinished", "why does every page flash blank when I navigate back",
