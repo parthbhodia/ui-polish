@@ -1,0 +1,17 @@
+<!doctype html><meta name=viewport content="width=device-width">
+<style>
+  body { margin:0; font:14px system-ui }
+  .bar { display:flex; align-items:center; justify-content:space-between;
+         height:64px; padding:0 16px; position:relative; }
+  /* The bug: nav is out of flow and full-bleed, so it draws over the actions. */
+  nav { position:absolute; left:0; right:0; display:flex; justify-content:center;
+        gap:36px; pointer-events:none; }
+  nav a { pointer-events:auto; text-decoration:none; color:#111 }
+  .actions { display:flex; gap:16px }
+</style>
+<div class="bar">
+  <a href="#">BrandLogo</a>
+  <nav><a href="#">Features</a><a href="#">Resume</a><a href="#">Cover Letter</a>
+       <a href="#">ATS Checker</a><a href="#">Blog</a></nav>
+  <div class="actions"><button>Log In</button><button>Create My Resume</button></div>
+</div>
