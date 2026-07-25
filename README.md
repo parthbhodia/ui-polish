@@ -26,6 +26,24 @@ a skill instead of a memory I'd lose next project.
 | 9 | click, then wait for a fetch that could've started on hover | prefetch on intent |
 | 10 | thirty font sizes, some of them 12.5px | one ladder, everything snapped to it |
 
+## a real one, not a mockup
+
+![the same header, same width, two real commits — before overlapping, after fixed](assets/nav-before-after.png)
+
+This one's from the app I built the skill on. The centre nav was
+`position: absolute`, so it wasn't in the header's flex row at all — it just
+centred itself on the viewport while the logo and buttons laid out
+underneath it. "Blog" ended up drawn right on top of the theme toggle at
+1100px, and the nav collided with "Log In" lower down too. Both screenshots
+above are the actual build output at the actual same width, nothing staged.
+
+The audit → fix → prove loop is what caught it: the fix script sweeps eleven
+widths and diffs every visible header control against every other one.
+`main` failed at 1024 / 900 / 820 / 768px — 768 was the fun one, since it
+rendered the full desktop nav *and* the mobile hamburger at the same time,
+because `min-width: 768px` and `max-width: 768px` both match at exactly
+768px. The fix branch came back clean at all eleven.
+
 ## install it
 
 ```bash
