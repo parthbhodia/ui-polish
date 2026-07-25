@@ -490,3 +490,106 @@ how these lists quietly grow until they mean nothing.
 Leave legacy tokens in place rather than remapping them in the same pass. Mark
 them legacy, point new code at the ladder, and migrate separately — otherwise
 the typography change stops being visually neutral and becomes unreviewable.
+
+---
+
+## 11. Scroll position survives a navigation
+
+The symptom is unmistakable once you know it: a wizard with **Back** and
+**Next** pinned to the bottom, so by the time you click Next you are already
+scrolled to the end — and step 6 opens at *its* end, past everything it wanted
+to tell you. Same bug for tab switches, route changes, and modals that reuse a
+scroller.
+
+It happens because the scroll offset belongs to the DOM container, not to the
+view rendered inside it. Swapping children leaves the offset untouched.
+
+Reset it where the view changes:
+
+```tsx
+const scrollRef = useRef<HTMLDivElement | null>(null);
+
+// A step change swaps the whole panel body. Without this the reader lands in
+// the middle of the new step at whatever offset the previous one was left at.
+useEffect(() => {
+  scrollRef.current?.scrollTo({ top: 0 });
+}, [activeStep]);
+```
+
+**Instant, not smooth.** This is an arrival at a new view, not a move to a
+target within the current one. Smooth-scrolling a long distance reads as lag,
+and on a slow device the user starts reading mid-flight.
+
+**Find the right container.** Apps with their own scroll pane must reset *that*
+element; `window.scrollTo` does nothing when the document itself never scrolls.
+Look for the nearest ancestor with `overflow-y: auto`.
+
+**Where else it bites:** opening a modal whose body was previously scrolled;
+returning to a list via browser Back (there you usually want the *opposite* —
+restore, not reset); switching tabs inside a settings page.
+
+Testable in jsdom, unlike most layout work, because you are asserting a call
+rather than a rendered position:
+
+```tsx
+const scroller = container.querySelector('[style*="overflow-y: auto"]');
+scroller.scrollTo = vi.fn();
+rerender(<Panel activeStep={2} />);
+expect(scroller.scrollTo).toHaveBeenCalledWith({ top: 0 });
+```
+
+jsdom implements neither `scrollTo` nor `scrollIntoView` on `Element`, so stub
+both in test setup first. Components typically call them inside a `setTimeout`,
+which means a missing method throws *after* the test body resolved — an
+unattributable failure that looks like flake.
+
+---
+
+## 12. Copy that reads machine-written
+
+Users cannot articulate it, but they clock it: the spaced em dash. One or two
+is a writing style. Thirty across the product is a fingerprint, and on a page
+selling AI-assisted work it costs exactly the credibility you are charging for.
+
+The tells, in rough order of how loudly they signal:
+
+| Tell | Example |
+|---|---|
+| Spaced em dash as an all-purpose connector | `Upload your résumé — we do the rest` |
+| "seamlessly", "effortlessly", "unlock the power of" | `seamlessly integrates with` |
+| Rule-of-three everywhere | `fast, simple, and reliable` |
+| Hedging preamble | `It's worth noting that…` |
+
+**Scope it to what the user reads.** Comments carry the same dashes and are
+invisible to users; sweeping them turns a reviewable diff into noise. Strip
+comments, then look at strings and JSX text.
+
+**Two uses are legitimate and must survive:** a bare `—` standing in for an
+empty value (`company || "—"`), and en dashes inside ranges (`2022 – 2024`,
+`p25–p75`).
+
+**Rewrite, do not substitute.** ` — ` → ` - ` swaps one tell for a worse one.
+Each dash resolves to a different mark depending on the sentence:
+
+```
+Upload your résumé — we do the rest      →  Upload your résumé. We do the rest.
+Only add skills — you can back them up   →  Only add skills you can back up.
+Saved to My Résumés — 3 versions         →  Saved to My Résumés (3 versions)
+Fix applied — re-check to confirm        →  Fix applied. Re-check to confirm.
+```
+
+**Then pin it**, or it returns one string at a time as new features land. Same
+exact-match shape as the type-scale guard in #10:
+
+```ts
+it("keeps em dashes out of user-facing copy", () => {
+  const offenders = walkSourceFiles()
+    .map((f) => [f, countProseDashes(stripComments(read(f)))])
+    .filter(([, n]) => n > 0);
+  expect(offenders).toEqual([]); // or an explicit, justified exemption list
+});
+```
+
+Write the rule into the repo's agent instructions too. The test catches it; the
+written rule stops the next contributor — human or model — from generating it
+in the first place.

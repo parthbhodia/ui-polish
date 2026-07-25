@@ -1,6 +1,6 @@
 ---
 name: ui-polish
-description: Make a web app stop looking like a hackathon project. Audits and fixes the ten things that make an otherwise-working app feel unfinished — spinners where skeletons belong, refetch-on-every-mount reload lag, mutations that wait on the server, unlabelled icon buttons, wasteful re-renders, layout-thrashing animations, filter rows that stack four deep on a phone, no prefetch on hover, and a font-size vocabulary of thirty arbitrary values. Use this skill whenever someone wants their UI to feel more polished, professional, "less AI-generated", or faster — and also for narrower asks that are really one of these ten (a page that flashes blank on every visit, a list that re-renders on every keystroke, a nav that overlaps at some widths, "why does this feel slow", inconsistent text sizes, tooltips, skeleton loaders, optimistic updates, prefetching). Reach for it on vibe-coded and AI-scaffolded apps in particular, where the logic usually works and only the finish is missing.
+description: Make a web app stop looking like a hackathon project. Audits and fixes the twelve things that make an otherwise-working app feel unfinished — spinners where skeletons belong, refetch-on-every-mount reload lag, mutations that wait on the server, unlabelled icon buttons, wasteful re-renders, layout-thrashing animations, filter rows that stack four deep on a phone, no prefetch on hover, a font-size vocabulary of thirty arbitrary values, a Next button that drops you at the bottom of the next step, and copy stamped with em dashes. Use this skill whenever someone wants their UI to feel more polished, professional, "less AI-generated", or faster — and also for narrower asks that are really one of these twelve (a page that flashes blank on every visit, a list that re-renders on every keystroke, a nav that overlaps at some widths, "why does this feel slow", inconsistent text sizes, tooltips, skeleton loaders, optimistic updates, prefetching, a wizard that opens scrolled to the wrong place, copy that reads AI-written). Reach for it on vibe-coded and AI-scaffolded apps in particular, where the logic usually works and only the finish is missing.
 ---
 
 # UI polish pass
@@ -11,7 +11,7 @@ fast-built app gets wrong in the same way.
 
 This skill is a **measure → fix → prove** loop over those ten. The measuring
 matters as much as the fixing: on a real codebase you will usually find that
-three of the ten are already handled and two are much worse than anyone thought.
+three or four are already handled and two are much worse than anyone thought.
 Guessing wastes the effort on the wrong ones.
 
 ## Before you touch anything: audit
@@ -41,7 +41,7 @@ Then confirm the two things the script cannot see:
 Report what you found before editing. If the user asked for "polish" generally,
 tell them which of the ten actually apply here and roughly in what order.
 
-## The ten
+## The twelve
 
 Full implementation patterns are in `references/patterns.md` — read it before
 writing code for any of these. The short version:
@@ -58,8 +58,10 @@ writing code for any of these. The short version:
 | 8 | Filter chips wrap to four rows on a phone | Single swipeable rail under the breakpoint |
 | 9 | Click, then wait for a fetch that could have started on hover | Prefetch on pointer/focus intent |
 | 10 | Thirty font sizes including 12.5px and 10.8px | One ladder; snap the strays; exempt print surfaces |
+| 11 | Next at the bottom of step 5 opens step 6 at the bottom | Reset the scroll container on every view change |
+| 12 | Copy sprinkled with ` — ` and "seamlessly" | Rewrite the tells; pin it with a test |
 
-Two of these carry a trap that is easy to miss and expensive to ship:
+Three of these carry a trap that is easy to miss and expensive to ship:
 
 - **#3 without #2 is a bug.** If an optimistic update only touches component
   state while a cache holds the old value, navigating away and back resurrects
@@ -67,6 +69,10 @@ Two of these carry a trap that is easy to miss and expensive to ship:
 - **#10 without the print exemption breaks documents.** Snapping a résumé
   preview's 10.5px to 11px repaginates the PDF. Exclude those files explicitly
   and pin the exclusion list with a test so the next codemod cannot widen it.
+- **#12 done with `sed` reads worse than not doing it.** A blanket ` — ` → ` - `
+  swap replaces one tell with another. Each one wants a period, colon, comma or
+  parenthetical chosen for that sentence. Keep the two legitimate uses: a bare
+  `—` standing in for an empty value, and en dashes inside ranges.
 
 ## Order of work
 
@@ -76,9 +82,11 @@ Do them in the order that makes the app feel different soonest:
    and the cache is what the rest builds on.
 2. **Then the per-interaction wins** (#3, #9, #6). Optimistic writes, hover
    prefetch, memoized rows — these need the cache to exist.
-3. **Then the sweep-style fixes** (#7, #8, #10, #4). Mechanical, wide-reaching,
-   low-risk once you have the exclusion lists right.
-4. **Polish last** (#5), because by then you can see what still looks off.
+3. **Then the sweep-style fixes** (#7, #8, #10, #12, #4). Mechanical,
+   wide-reaching, low-risk once you have the exclusion lists right.
+4. **Then the navigation details** (#11). Cheap, and immediately felt by anyone
+   who uses a multi-step flow.
+5. **Polish last** (#5), because by then you can see what still looks off.
 
 Commit in reviewable chunks along the way, not one giant diff. A polish pass
 touches a lot of files; a reviewer needs to be able to follow it.

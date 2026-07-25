@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Audit a web codebase across the ten UI-professionalism dimensions.
+"""Audit a web codebase across the twelve UI-professionalism dimensions.
 
 Read-only. Prints counts, example files, and a verdict per dimension so you can
 spend the effort where it will actually be felt — on a real codebase two or
@@ -7,7 +7,7 @@ three of the ten are usually already handled.
 
     python3 ui_audit.py --root .
     python3 ui_audit.py --root . --json          # machine-readable
-    python3 ui_audit.py --root . --dimension 10  # one dimension, all matches
+    python3 ui_audit.py --root . --dimension 12  # one dimension, all matches
 
 Every count is a hypothesis, not a verdict. Confirm in the code before acting:
 a `title` attribute on a text button is fine, and a spinner inside a submit
@@ -87,6 +87,27 @@ def audit(root: Path) -> list[Finding]:
     fractional_fs = re.compile(r"fontSize:\s*\d+\.\d|font-size:\s*\d+\.\d+px|text-\[\d+\.\d+px\]")
     any_fs = re.compile(r"fontSize:\s*(\d+(?:\.\d+)?)|font-size:\s*(\d+(?:\.\d+)?)px|text-\[(\d+(?:\.\d+)?)px\]")
     # Real print/PDF machinery only — the word "pdf" in prose is not a signal.
+    scroll_container = re.compile(
+        r"overflowY:\s*[\"']?auto|overflow-y:\s*auto|overflow-y-auto|overflow-auto"
+        r"|overflowY:\s*[\"']?scroll|overflow-y:\s*scroll")
+    scroll_reset = re.compile(
+        r"scrollTo\(\s*\{?\s*(?:top:\s*)?0|scrollTop\s*=\s*0|scrollIntoView"
+        r"|window\.scrollTo\(0|scrollRestoration")
+    nav_change = re.compile(
+        r"setStep\(|setActiveTab\(|setActiveCategory\(|router\.(?:push|replace)\("
+        r"|onSwitchView\(|setPage\(|setCurrentStep\(")
+    # Spaced em/en dash inside copy. Comments are stripped first, so this is
+    # prose the user actually reads. Decorative ── rules are excluded.
+    prose_dash = re.compile(r"[^\s\u2500-\u257f][ \u00a0](?:\u2014|\u2013)[ \u00a0][^\s\u2500-\u257f]")
+    line_comment = re.compile(r"^\s*(?://|\*|/\*)")
+    block_comment = re.compile(r"/\*.*?\*/", re.S)
+    jsx_comment = re.compile(r"\{\s*/\*.*?\*/\s*\}", re.S)
+    llm_tell = re.compile(
+        r"\bseamlessly\b|\beffortlessly\b|\bdelve\b|\bunlock the (?:power|potential)\b"
+        r"|\bleverage the power\b|\bin today's fast-paced\b|\brobust and scalable\b"
+        r"|\bgame[- ]changer\b|\belevate your\b|\bsupercharge your\b|\bharness the power\b",
+        re.I)
+
     print_surface = re.compile(
         r"@media\s+print|@page\b|page-break|break-inside|pageStyle|printWindow"
         r"|window\.print\(|jsPDF|html2canvas|puppeteer|playwright[^\n]{0,40}pdf"
@@ -111,6 +132,10 @@ def audit(root: Path) -> list[Finding]:
                    "hover/focus prefetch sites", threshold=1),
         10: Finding(10, "Standardized typography",
                     "distinct font sizes; fractional strays", threshold=1),
+        11: Finding(11, "Scroll position survives navigation",
+                    "views that change without resetting their scroller", threshold=1),
+        12: Finding(12, "Copy that reads machine-written",
+                    "spaced em dashes and vocabulary tells in user-facing text", threshold=3),
     }
 
     spinner_files: dict[str, int] = {}
@@ -124,6 +149,11 @@ def audit(root: Path) -> list[Finding]:
     has_motion_guard = False
     has_iter_clamp = False
     abs_nav_files: set[str] = set()
+    scroller_files: set[str] = set()
+    reset_files: set[str] = set()
+    nav_files: set[str] = set()
+    dash_files: dict[str, int] = {}
+    tell_files: dict[str, int] = {}
 
     for path in iter_sources(root):
         try:
@@ -174,6 +204,24 @@ def audit(root: Path) -> list[Finding]:
             sizes[float(raw)] = sizes.get(float(raw), 0) + 1
         if print_surface.search(text):
             print_files.add(rel)
+
+        if scroll_container.search(text):
+            scroller_files.add(rel)
+        if scroll_reset.search(text):
+            reset_files.add(rel)
+        if nav_change.search(text):
+            nav_files.add(rel)
+
+        # Strip comments before looking at copy: an em dash in a code comment is
+        # invisible to users, and counting it would drown the real signal.
+        prose = jsx_comment.sub(" ", block_comment.sub(" ", text))
+        prose = "\n".join(ln for ln in prose.split("\n") if not line_comment.match(ln))
+        if n := len(prose_dash.findall(prose)):
+            dash_files[rel] = n
+            f[12].count += n
+            f[12].files[rel] = n
+        if n := len(llm_tell.findall(prose)):
+            tell_files[rel] = tell_files.get(rel, 0) + n
 
     # --- dimension 1: the ratio is the signal, not the raw spinner count -----
     f[1].count = sum(spinner_files.values())
@@ -292,6 +340,41 @@ def audit(root: Path) -> list[Finding]:
            "missed print surface repaginates a generated document.")
     )
 
+    # --- dimension 11 -------------------------------------------------------
+    # A view that swaps content inside its own scroller, with no reset anywhere
+    # in the file, opens at the offset the previous view was left at. The
+    # classic tell is a Next button at the bottom: every step opens at its end.
+    suspects = sorted((nav_files & scroller_files) - reset_files)
+    f[11].count = len(suspects)
+    f[11].files = {p: 1 for p in suspects}
+    f[11].verdict = bool(suspects)
+    f[11].note = (
+        "Every file that changes view state also resets its scroller, or has no "
+        "scroller of its own. Still worth a click-through: window-level scroll "
+        "and modal bodies are not visible to this check."
+        if not suspects else
+        f"{len(suspects)} file(s) change view state inside a scroll container "
+        "with no scroll reset in sight. Check the ones with a Back/Next pair "
+        "first — a footer button means the user is already at the bottom when "
+        "the next view opens."
+    )
+
+    # --- dimension 12 -------------------------------------------------------
+    n_tells = sum(tell_files.values())
+    f[12].verdict = f[12].count >= 3 or n_tells > 0
+    f[12].note = (
+        f"{f[12].count} spaced em/en dash(es) in user-facing copy"
+        + (f", {n_tells} vocabulary tell(s) ({', '.join(sorted(tell_files)[:3])})"
+           if n_tells else ", no vocabulary tells")
+        + ". Comments are excluded — these are strings and JSX text the reader "
+          "sees. Rewrite each as a period, colon, comma or parenthetical; a "
+          "blanket swap to ' - ' reads worse than leaving them. Keep a bare "
+          "\u2014 used as an empty-value placeholder, and en dashes inside ranges."
+        if (f[12].count or n_tells) else
+        "No em dashes or vocabulary tells in copy. Worth keeping that way with a "
+        "test — this is the kind of thing that creeps back one string at a time."
+    )
+
     # 5 is judgement, not grep — named so it is not silently forgotten.
     f[5] = Finding(5, "Polished finish", "requires looking at the screen", count=1,
                    note="Not detectable by grep. Check tinted-text contrast in BOTH "
@@ -342,7 +425,7 @@ def main() -> int:
         for path, n in f.top_files(4):
             print(f"       {n:4d}  {path}")
     print("\n" + "=" * 64)
-    print(f"{len(todo)} of 10 dimensions look worth a pass: "
+    print(f"{len(todo)} of {len(findings)} dimensions look worth a pass: "
           + ", ".join(str(f.number) for f in todo))
     print("Counts are hypotheses — confirm in the code before changing anything.")
     print("Re-run with --dimension N to see every file for one of them.\n")
