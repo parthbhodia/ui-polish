@@ -1,101 +1,93 @@
 # ui-polish
 
-A [Claude Code](https://claude.com/claude-code) skill that makes a web app stop
-looking like a hackathon project.
+A Claude Code skill for the ten things that separate a working app from one
+that actually looks finished.
 
-An app can be functionally complete and still read as unfinished. What separates
-the two is rarely a missing feature — it's ten recurring details that every
-fast-built app gets wrong in the same way. This skill audits for all ten, fixes
-them in the order that's felt soonest, and verifies the result in a real browser.
+![before/after](assets/hero.png)
 
-## The ten
+Saw a reel breaking down the difference — skeletons instead of spinners,
+caching, tooltips, prefetch on hover, all that. Had Claude build all ten into
+a production app in one session, and it made a real difference. Figured the
+actual value wasn't the one-off fix, it was the process — so I turned it into
+a skill instead of a memory I'd lose next project.
 
-| # | Symptom | Fix |
+## the ten
+
+| # | what's wrong | what fixes it |
 |---|---|---|
-| 1 | Spinner on a full-page or panel load | Content-shaped skeleton tracing the layout that follows |
-| 2 | Blank pane + refetch on every visit | Module-level cache above the unmount seam, stale-while-revalidate |
-| 3 | UI waits for the server on every click | Optimistic update, rollback on failure, write through to the cache |
-| 4 | Icon-only buttons with `title` or nothing | Real tooltip component + `aria-label` |
-| 5 | Rough edges: contrast, empty states, layout jump | The finish pass |
-| 6 | Every list item re-renders on every keystroke | Memoize the row; verify callbacks are stable |
-| 7 | `transition: all`, animations that never stop | Scope transitions; clamp iteration count under reduced motion |
-| 8 | Filter chips wrap to four rows on a phone | Single swipeable rail under the breakpoint |
-| 9 | Click, then wait for a fetch that could've started on hover | Prefetch on pointer/focus intent |
-| 10 | Thirty font sizes including 12.5px and 10.8px | One ladder; snap the strays; exempt print surfaces |
+| 1 | spinner on every load | skeleton that traces the layout underneath |
+| 2 | blank page + refetch every time you navigate back | cache above the router, stale-while-revalidate |
+| 3 | UI waits on the server for every click | optimistic update, rollback on fail, write through to the cache |
+| 4 | icon buttons with no label or a `title` nobody sees | a real tooltip + `aria-label` |
+| 5 | rough edges — contrast, empty states, layout jump | the finish pass, by eye |
+| 6 | list re-renders on every keystroke | memoize the row, keep the callbacks stable |
+| 7 | `transition: all`, animations that never actually stop | scope the transition, fix the reduced-motion guard |
+| 8 | filter chips stack four deep on a phone | one swipeable rail |
+| 9 | click, then wait for a fetch that could've started on hover | prefetch on intent |
+| 10 | thirty font sizes, some of them 12.5px | one ladder, everything snapped to it |
 
-## Install
+## install it
 
 ```bash
-git clone https://github.com/parthbhodia/ui-polish-skill.git ~/.claude/skills/ui-polish
+git clone https://github.com/parthbhodia/ui-polish.git ~/.claude/skills/ui-polish
 ```
 
-(The repo is named `ui-polish-skill`; clone it into a `ui-polish` directory so
-the skill loads under that name — Claude Code identifies a skill by its
-directory, not the repo it came from.)
+Then just describe the problem — "this feels unfinished," "why does the page
+flash blank every time I come back to it," "the nav overlaps at some widths" —
+and it picks itself up. Or call it directly with `/ui-polish`.
 
-Then in Claude Code: `/ui-polish`, or just describe the problem — "this app
-feels unfinished", "why does every page flash blank when I navigate back",
-"the nav overlaps at some widths" — and it triggers on its own.
+Want it scoped to one project instead of your whole account? Clone into
+`.claude/skills/ui-polish` inside that repo and commit it.
 
-For a single project instead of your whole account, clone into
-`.claude/skills/ui-polish` inside the repo and commit it.
+## how it actually works
 
-## What's in the box
+Three steps, always in this order:
 
-```
-SKILL.md                        the workflow: audit → fix → prove
-references/patterns.md          implementation for each of the ten, with reasoning
-references/verify.md            browser verification, width sweeps, loading states
-scripts/ui_audit.py             read-only audit across all ten dimensions
-scripts/snap_font_sizes.py      the typography codemod, with exclusions
-scripts/overlap_sweep.mjs       Playwright width sweep for overlapping controls
-scripts/fixtures/               a broken header and its fix, to self-test the sweep
-```
+1. **audit** — read-only script, checks all ten, tells you which ones are
+   actually worth doing. Usually two or three are already fine and guessing
+   just wastes the pass on those.
+2. **fix** — build the primitive once (the cache, the tooltip, the skeleton
+   kit), then convert surfaces over to it. Don't patch each site by hand,
+   you'll be back here in a month.
+3. **prove** — real browser, not a vibe. Compare against the base branch —
+   if your check passes on both, it didn't prove anything.
 
-### Try the audit on its own
+## the audit, on its own
 
-It's read-only and needs nothing but Python:
+No install needed beyond Python:
 
 ```bash
 python3 scripts/ui_audit.py --root /path/to/your/app
 ```
 
-```
-▸  2. Data caching
-     No caching layer found — every mount refetches. Find the routing seam
-     where views unmount, then cache above it.
+![terminal output of ui_audit.py running against a demo app](assets/audit-terminal.png)
 
-·  7. Performance-killing animations
-     4 broad/layout transitions; guard present and clamps iteration count.
+`▸` = worth doing, `·` = looks handled already. This is a real run against a
+tiny demo app — not staged numbers. Treat the counts as a starting point, not
+a verdict — go read the actual code before changing anything.
 
-▸ 10. Standardized typography
-     40 distinct font sizes, 2231 usages. Fractional strays: 9.5, 10.5, 11.5, 12.5…
-```
+## two things I'm stubborn about
 
-`▸` is worth a pass, `·` already looks handled. Counts are hypotheses — the
-skill tells Claude to confirm them in the code before changing anything.
+**Print surfaces don't get touched.** If any part of the app renders
+something that gets exported through headless Chromium — an invoice, a
+résumé, a report — those font sizes are print metrics, not design tokens.
+Snap one from 10.5px to 11px and you've quietly repaginated someone's PDF.
+The codemod takes `--exclude` for exactly this reason. Use it.
 
-## Two things it's opinionated about
+**Prove the bug existed before you say you fixed it.** Run whatever check
+you wrote against the base branch first. If it passes there too, you didn't
+test the fix — you wrote a test that was always going to pass.
 
-**Print surfaces are exempt from the type scale.** If any part of the app
-renders a document that gets exported — a résumé preview, an invoice, a report
-through headless Chromium — those font sizes are print metrics, and moving one
-by half a pixel repaginates the output. The codemod takes `--exclude` for
-exactly this, and the skill tells you to pin the exemption list with a test.
+## where this came from
 
-**Reproduce before you fix.** Any check you write should be run against the base
-branch first and shown failing there. A check that passes on both branches
-proved nothing — and you won't notice unless you look.
+A real polish pass on a production Next.js app: a shared cache + prefetch
+layer, memoized list rows, 312 font sizes snapped onto one ladder, mobile
+scroll rails, and a header-overlap bug the width-sweep script caught that I
+never would have found just clicking around. The patterns in here are what
+survived that, mistakes included — like the reduced-motion CSS that looked
+right but never actually stopped the animation, or the optimistic update
+that skipped the cache and kept resurrecting a row after a page switch.
 
-## Where it came from
+## license
 
-Distilled from a real polish pass over a production Next.js app: shared cache
-and prefetch primitives, memoized list rows, a type-scale codemod over 312
-sites, mobile scroll rails, and a header-overlap bug found by the width sweep
-that ships here. The patterns are what survived that, including the mistakes —
-the reduced-motion guard that doesn't actually stop animations, and optimistic
-updates that resurrect stale rows because they only touched component state.
-
-## Licence
-
-MIT
+MIT. Take it, use it, change it.
