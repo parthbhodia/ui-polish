@@ -17,6 +17,20 @@ framework — port the idea, not the syntax.
 8. [Mobile horizontal scroll](#8-mobile-horizontal-scroll)
 9. [Prefetch on user intent](#9-prefetch-on-user-intent)
 10. [Standardized typography](#10-standardized-typography)
+11. [Scroll position survives a navigation](#11-scroll-position-survives-a-navigation)
+12. [Copy that reads machine-written](#12-copy-that-reads-machine-written)
+13. [The primary action leaves the viewport](#13-the-primary-action-leaves-the-viewport)
+14. [A preview that scales but still clips](#14-a-preview-that-scales-but-still-clips)
+15. [One breakpoint for "not desktop"](#15-one-breakpoint-for-not-desktop)
+16. [Emoji standing in for an icon set](#16-emoji-standing-in-for-an-icon-set)
+17. [Hit areas you can actually tap](#17-hit-areas-you-can-actually-tap)
+18. [Every button is the same button](#18-every-button-is-the-same-button)
+
+Sections 13–18 are the phone-width set. They share one root cause worth naming
+up front: a layout authored at whatever width the developer happened to be
+working at, then given a single escape hatch — `flex-wrap`, one breakpoint, a
+`min` scale — that stops it visibly crashing at other widths without making it
+usable there. Each section below is one shape of that.
 
 ---
 
@@ -593,3 +607,356 @@ it("keeps em dashes out of user-facing copy", () => {
 Write the rule into the repo's agent instructions too. The test catches it; the
 written rule stops the next contributor — human or model — from generating it
 in the first place.
+
+---
+
+## 13. The primary action leaves the viewport
+
+A toolbar gets authored at the width you are developing at, and it fits, so
+nothing looks wrong. At 390px six controls do not fit. `flex-wrap: wrap` is
+usually already on the row, so instead of failing loudly the row silently wraps
+into a second and third line that a fixed-height bar cannot show — and an
+`overflow: hidden` somewhere up the tree crops the rest without a scrollbar or
+an error. The control that goes is whichever is last in DOM order, which by
+convention is the primary. The screen still renders. The user simply cannot
+export.
+
+**Find it before you fix it.** Two greps:
+
+```bash
+# Bars that lock a height while allowing wrap — the combination is the bug
+rg -n 'height:\s*\d+' --glob '*.tsx' | rg -i 'bar|header|toolbar'
+# Does the responsive flag reach the whole file, or one region of it?
+rg -c 'isMobile|isNarrow|\bnarrow\b' src/components/BigComponent.tsx
+```
+
+A count of `1` on the second grep in a large component is the tell: one region
+was made responsive and everything above it is still desktop-only.
+
+**The fix.** Decide what the screen is *for*, keep exactly that visible, and
+put the rest behind an overflow control.
+
+```tsx
+const { isPhone } = useBreakpoints();          // see #15 — named, shared
+
+<header
+  style={{
+    display: "flex",
+    alignItems: "center",
+    gap: 8,
+    // minHeight, never height: a bar that is allowed to wrap must be
+    // allowed to grow, or wrapping just hides the overflow.
+    minHeight: 52,
+    padding: isPhone ? "8px 12px" : "0 20px",
+  }}
+>
+  {/* Let the title shrink instead of pushing the actions off the edge. */}
+  <h1 style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis",
+               whiteSpace: "nowrap", flex: 1 }}>
+    {title}
+  </h1>
+
+  {isPhone ? (
+    <>
+      <Button variant="primary" onClick={onExport}>Download</Button>
+      <OverflowMenu label="More actions">
+        <MenuItem onSelect={onLoadExample}>Load example</MenuItem>
+        <MenuItem onSelect={onImport}>Import</MenuItem>
+        <MenuItem onSelect={onSave}>Save</MenuItem>
+      </OverflowMenu>
+    </>
+  ) : (
+    <>
+      <Button variant="ghost" onClick={onLoadExample}>Load example</Button>
+      <Button variant="ghost" onClick={onImport}>Import</Button>
+      <Button variant="secondary" onClick={onSave}>Save</Button>
+      <Button variant="primary" onClick={onExport}>Download</Button>
+    </>
+  )}
+</header>
+```
+
+Three rules that keep it fixed:
+
+- **`minHeight`, never `height`,** on any row that can wrap.
+- **The primary action never goes in the overflow menu.** If only one control
+  can survive the width, it is that one.
+- **A flexible title needs `minWidth: 0`.** Flex items refuse to shrink below
+  their content by default, so a long title pushes siblings out of the box
+  rather than truncating — this is why headers "wrap for no reason" at medium
+  widths.
+
+Then pin it. The sweep in `scripts/overlap_sweep.mjs` asserts that no
+interactive control's box escapes the viewport at any width it walks, which is
+this bug stated as a check.
+
+---
+
+## 14. A preview that scales but still clips
+
+Anything that renders a fixed-size artifact — a document page, a canvas, a
+chart with a minimum width, an embedded 8.5in résumé — needs to be scaled down
+to fit a narrow pane. The obvious implementation clips anyway, and the reason
+is a property of `transform` that is easy to have never needed to know.
+
+**`transform: scale()` changes what is painted, not the layout box.** The
+element still occupies its natural width in layout. So this:
+
+```tsx
+// The bug, in full
+<div style={{ overflowX: "auto", display: "flex", justifyContent: "center" }}>
+  <div style={{ minWidth: 816, transform: `scale(${scale})`, transformOrigin: "top center" }}>
+    <Document />
+  </div>
+</div>
+```
+
+…puts an 816px-wide box inside a 334px scroll container. Flexbox centring
+overflows it equally in both directions, and **overflow past the leading edge
+cannot be scrolled to** — so the left of the document is not merely off-screen,
+it is unreachable. Meanwhile the paint is scaled, so nothing looks obviously
+broken; it just looks cropped.
+
+Compounding it, the scale factor usually carries a hardcoded floor that was
+tuned on whatever device the author had open:
+
+```ts
+setScale(Math.max(0.55, Math.min(1, (paneWidth - GUTTER) / NATURAL_WIDTH)));
+//               ^^^^ fine on a tablet, guarantees clipping on a phone
+```
+
+At 390px the computed fit is around 0.40 and the floor overrides it back up to
+0.55 — the code measures correctly and then discards the measurement.
+
+**Fix A — `zoom`, when the preview is static.** `zoom` reflows real layout, so
+the box genuinely shrinks and every containment problem disappears with it.
+
+```tsx
+<div style={{ zoom: scale }}>
+  <Document />
+</div>
+```
+
+Now standard across the major engines (Firefox shipped it in 126). Two caveats:
+it compounds through nesting, and coordinates read back from
+`getBoundingClientRect()` are in zoomed pixels — so avoid it where you are
+doing hit-testing or measuring, and prefer it where you are only displaying.
+
+**Fix B — scale, but size the wrapper.** Portable, works anywhere:
+
+```tsx
+<div style={{ width: NATURAL_W * scale, height: NATURAL_H * scale, overflow: "hidden" }}>
+  <div style={{
+    width: NATURAL_W,
+    transform: `scale(${scale})`,
+    // top LEFT, not top center: with a centred origin the scaled content is
+    // offset by (W - W*scale)/2 and the wrapper has to compensate for it.
+    transformOrigin: "top left",
+  }}>
+    <Document />
+  </div>
+</div>
+```
+
+**And derive the floor instead of pinning it.** If you want one at all:
+
+```ts
+const MIN_SCALE = (NARROWEST_SUPPORTED_VIEWPORT - GUTTER) / NATURAL_W;
+```
+
+Usually you want no floor. A small but complete preview is more useful than a
+large clipped one, and if the user needs to read it, give them a zoom control
+or a full-screen view rather than deciding for them that 0.55 is legible.
+
+---
+
+## 15. One breakpoint for "not desktop"
+
+One threshold — `width < 880` — collapses tablet and phone into a single
+layout, and the layout that gets written is the tablet one, because that is
+the case the author was thinking about when the desktop version stopped
+fitting.
+
+The two are not the same problem. A 56px vertical icon rail is 6.8% of an 820px
+tablet and **14% of a 390px phone**, spent permanently on three buttons. A
+drawer sliding over the content is a good tablet affordance and a bad phone
+one, because on a phone the drawer *is* the screen — so you have built a modal,
+and made the default state the read-only view sitting behind it. That is how an
+editor ends up opening on a preview the user cannot type into.
+
+**Name both thresholds, in one place:**
+
+```ts
+// breakpoints.ts — the numbers live here, not inline in a component
+export const BP = { phone: 640, tablet: 1024 } as const;
+
+export function useBreakpoints() {
+  const [w, setW] = useState(() =>
+    typeof window === "undefined" ? BP.tablet + 1 : window.innerWidth);
+  useEffect(() => {
+    const on = () => setW(window.innerWidth);
+    window.addEventListener("resize", on, { passive: true });
+    return () => window.removeEventListener("resize", on);
+  }, []);
+  return { isPhone: w < BP.phone, isTablet: w >= BP.phone && w < BP.tablet, width: w };
+}
+```
+
+Measuring the container rather than the window (a `ResizeObserver` on the
+component root) is better still when a collapsible app sidebar can change the
+space available without the viewport changing. The point stands either way:
+**two names, one definition.**
+
+Then give each its own layout:
+
+| | phone | tablet | desktop |
+|---|---|---|---|
+| mode switcher | horizontal segmented control under the app bar | vertical icon rail | vertical rail or full sidebar |
+| editor | the default surface, full width | drawer over the preview | side-by-side, always visible |
+| preview | a toggle, or a full-screen sheet | the background surface | the other half |
+
+The general rule worth carrying: **on a phone the default view is the one where
+the user does work, not the one where they admire it.** If the first paint is
+read-only, the phone layout is wrong regardless of how it was reached.
+
+---
+
+## 16. Emoji standing in for an icon set
+
+`📝 🎨 🔍` in a tab bar is the single most reliable tell that an interface was
+scaffolded rather than designed, and it is the cheapest of all of these to fix.
+
+It is not a taste argument. Emoji are a separate color font, so they:
+
+- **cannot inherit `currentColor`** — an active tab cannot tint its icon, so
+  the icon stays the same in every state while the label changes,
+- **cannot match a stroke weight**, so they sit next to 1.5px stroked icons at
+  a visual weight nothing else in the UI has,
+- **render differently per platform** — your Apple-emoji screenshot is not what
+  a Windows or Android user sees,
+- **do not share a text baseline or optical size**, which is why they always
+  need a one-off `fontSize` nudge to look centred.
+
+Emoji in *content* are fine and often right: a reaction, a message body, text a
+user typed. The rule is about chrome — nav, tabs, section headers, buttons.
+
+**Fix: one icon module, one stroke weight, `currentColor`.**
+
+```tsx
+// icons.tsx — every glyph the chrome uses, defined once
+const base = {
+  width: 20, height: 20, viewBox: "0 0 24 24", fill: "none",
+  stroke: "currentColor", strokeWidth: 1.5,
+  strokeLinecap: "round", strokeLinejoin: "round",
+  "aria-hidden": true,                 // the label belongs on the button (#4)
+} as const;
+
+export const IconContent = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base} {...p}><path d="M4 4h10l6 6v10H4z" /><path d="M14 4v6h6" /></svg>
+);
+export const IconDesign = (p: SVGProps<SVGSVGElement>) => (
+  <svg {...base} {...p}><circle cx="12" cy="12" r="8" /><circle cx="12" cy="8" r="1.5" /></svg>
+);
+```
+
+Consistency matters more than artistry here. One viewBox, one stroke width, one
+corner radius across the set will read as designed even if each individual
+glyph is plain. A mixed set of beautiful icons will not.
+
+If you are pulling from an icon library rather than drawing them, still
+re-export through a module like this — it is where you enforce the single size
+and weight, and it is what makes swapping the library later a one-file change.
+
+**Detecting it:** match extended-pictographic characters in JSX attributes and
+element text, and exclude anything that is obviously user content or test
+fixture data. `scripts/ui_audit.py` does this as dimension 16 and reports the
+distinct glyphs it found, because seeing the actual list is what makes the
+problem land.
+
+---
+
+## 17. Hit areas you can actually tap
+
+`padding: "5px 11px"` at `fontSize: 12` produces a control about 26px tall. It
+is comfortable with a mouse and unreliable with a thumb, and that difference
+never shows up in development because development happens with a mouse.
+
+The numbers are not stylistic preference — they come from the size of a
+fingertip:
+
+- **44 × 44 CSS px** minimum for anything tappable (Apple HIG). Material
+  Design says 48; either is defensible, neither is 26.
+- **8px of separation** between adjacent targets. Two 44px targets sharing an
+  edge still produce mis-taps.
+- **10px absolute floor for chrome text**, and only for dense meta. An 8px
+  label is not small type, it is unreadable type — if the space genuinely will
+  not fit a readable label, the answer is fewer items, not smaller text.
+
+**Fix without changing the design.** When the visual really must stay compact,
+expand the hit area rather than the box:
+
+```css
+.icon-btn {
+  position: relative;
+  /* the visual stays whatever it was */
+}
+.icon-btn::after {
+  content: "";
+  position: absolute;
+  top: 50%; left: 50%;
+  width: 44px; height: 44px;
+  transform: translate(-50%, -50%);
+  /* invisible, but it is what the finger hits */
+}
+```
+
+Most of the time you should just pad it. A phone has the vertical room; the
+compactness was inherited from a desktop toolbar where it made sense.
+
+**This cannot be unit-tested** — jsdom has no layout engine, so every box comes
+back 0×0. It belongs in the browser sweep, which measures real boxes at real
+widths; `scripts/overlap_sweep.mjs` reports every control under the minimum
+along with its measured size.
+
+---
+
+## 18. Every button is the same button
+
+Six controls in a row, all the same neutral outline pill, all the same weight.
+Nothing is emphasised, so the user reads all six labels every time to find the
+one they want — and if one of them *is* the accent, it is often the one that
+got pushed off the edge in #13.
+
+This one is worth understanding as a class, because it is the clearest case of
+what generated UI actually gets wrong. "Make a button" has an obvious answer.
+"Which of these six matters most on this screen?" does not — it depends on what
+the screen is for, which is context the generator did not have. So every
+control comes out neutral, and the missing thing is a *decision*, not a
+component.
+
+**Fix: rank them, once, and let variants carry it.**
+
+```tsx
+<Button variant="primary">Download PDF</Button>  {/* the reason this screen exists */}
+<Button variant="secondary">Save</Button>        {/* frequent, not the point */}
+<Button variant="ghost">Load example</Button>    {/* occasional */}
+<button className="link-btn">Reset</button>      {/* escape hatch, rarely wanted */}
+```
+
+The rules that make it hold:
+
+- **One primary per screen** — per region at most. Two primaries is the same as
+  none.
+- **Destructive is its own variant, and never the primary.** Delete should be
+  reachable and never the loudest thing on the screen.
+- **Put the variants in the component, not at the call site.** If the hierarchy
+  is expressed as inline styles, the next control added copies whichever
+  neighbour was nearest and the ranking decays back to flat within a few
+  commits. This is the same "build the primitive once" argument as everywhere
+  else in this skill, and it is the reason a design system helps here even
+  though nothing about the fix requires one.
+
+**The blur test.** Screenshot the screen and blur it until the labels are
+illegible. If you cannot tell where to click, there is no hierarchy. If two
+regions are equally loud, one of them is overstating itself. This takes ten
+seconds and is more reliable than arguing about it.

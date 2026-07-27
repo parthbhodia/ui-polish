@@ -155,17 +155,48 @@ what you checked instead.
 
 ## Self-test for the sweep
 
-`scripts/fixtures/` holds a minimal header with the absolute-nav bug and the
-same header fixed. Use them to confirm the sweep works — and to see the bug
-class in isolation before hunting it in a real codebase:
+`scripts/fixtures/` holds two bug classes in isolation, each with a fixed
+twin — a header with the absolute-nav overlap (`.bar`), and a toolbar carrying
+the dimension 13 + 17 pair: a locked height over wrapping contents, a title
+with no `min-width: 0`, and 26px hit areas (`.toolbar`). Use them to confirm
+the sweep works before hunting either in a real codebase:
 
 ```bash
 npx serve scripts/fixtures -l 4325
+
+# the overlap bug — collides at 700px
 node scripts/overlap_sweep.mjs --url http://localhost:4325/broken.html \
-  --selector ".bar" --widths 1440,1100,900,700     # → overlaps at 700px, exit 1
+  --selector ".bar" --widths 1440,1100,900,700     # → exit 1
 node scripts/overlap_sweep.mjs --url http://localhost:4325/fixed.html \
   --selector ".bar" --widths 1440,1100,900,700     # → clean, exit 0
+
+# the clipped-primary + tap-target pair — only exists at phone width
+node scripts/overlap_sweep.mjs --url http://localhost:4325/broken.html \
+  --selector ".toolbar" --widths 1440,768,390      # → exit 1, at 390 only
+node scripts/overlap_sweep.mjs --url http://localhost:4325/fixed.html \
+  --selector ".toolbar" --widths 1440,768,390      # → clean, exit 0
 ```
 
-If the broken fixture reports clean, the sweep is misconfigured — check the
+The broken toolbar reports nothing countable at 1440 and this at 390 — which
+is the whole point of the phone-width set, and the reason a desktop screenshot
+is not evidence for #13–#18:
+
+```
+ 1440px  controls=  4  small-targets=4 (mouse width, not counted)
+  390px  controls=  4  off-viewport=2 small-targets=4
+         → Download PDF @ 265..370 [clipped by ancestor], Download PDF 105×26
+```
+
+Two behaviours of the sweep worth knowing before reading its output:
+
+- **Small targets are reported at every width and only *counted* at or below
+  `--touch-max` (default 640).** A 30px button at 1440 is a mouse target; the
+  same button at 390 is a mis-tap. `--min-tap 0` switches the check off.
+- **A control past the edge is only flagged when it is unreachable.** Anything
+  inside a horizontally scrollable ancestor is fine by design — that is the
+  fix for dimension 8, and flagging it would make the sweep useless on an app
+  that had already done that work. What does get flagged is a control clipped
+  by an ancestor that hides its overflow, because nothing can scroll to that.
+
+If a broken fixture reports clean, the sweep is misconfigured — check the
 `--selector` actually matches, and that the page finished loading.

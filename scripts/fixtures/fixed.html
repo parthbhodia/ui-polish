@@ -6,12 +6,57 @@
   /* The bug: nav is out of flow and full-bleed, so it draws over the actions. */
   nav { position:static; flex:1 1 auto; display:flex; justify-content:center;
         gap:36px; pointer-events:none; }
-  nav a { pointer-events:auto; text-decoration:none; color:#111 }
+  /* Every link in the bar, not just the nav ones — the brand mark is a tap
+     target too, and a bare inline <a> is 16px tall. */
+  .bar a { text-decoration:none; color:#111;
+           display:inline-flex; align-items:center; min-height:44px }
+  nav a { pointer-events:auto }
   .actions { display:flex; gap:16px }
+  .actions button { min-height:44px; padding:0 14px }
+
+  /* ---- dimensions 13 + 17, fixed ---- */
+  .toolbar { display:flex; align-items:center; gap:12px;
+             /* Fix 1: a row that may wrap must be allowed to grow. */
+             min-height:52px;
+             padding:8px 20px; border-top:1px solid #ddd; }
+  /* Fix 2: min-width:0 lets the title truncate instead of pushing its
+     siblings out of the box. Flex items refuse to shrink below their content
+     without it — this one line is why headers "wrap for no reason". */
+  .title { flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis;
+           white-space:nowrap; font-size:15px; font-weight:700; margin:0 }
+  .tb-actions { display:flex; gap:8px; align-items:center; flex-shrink:0 }
+  /* Fix 3: 44px minimum hit area, per Apple's HIG. Padding, not a bigger font. */
+  .tb-actions button { min-height:44px; min-width:44px; padding:0 14px;
+                       font-size:13px; border:1px solid #ccc; background:#fff;
+                       border-radius:6px; white-space:nowrap }
+  .primary { background:#2563eb; color:#fff; border-color:#2563eb }
+  .more { display:none }
+
+  /* Fix 4: below the phone breakpoint keep exactly one primary visible and
+     move the rest behind an overflow control. The primary is never the thing
+     that gets collapsed — it is the reason the screen exists. */
+  @media (max-width: 640px) {
+    .secondary { display:none }
+    .more { display:inline-block }
+    /* Same rule applied to the header: five nav links cannot fit a phone, so
+       they belong behind a menu rather than overflowing the document. */
+    nav { display:none }
+  }
 </style>
 <div class="bar">
   <a href="#">BrandLogo</a>
   <nav><a href="#">Features</a><a href="#">Resume</a><a href="#">Cover Letter</a>
        <a href="#">ATS Checker</a><a href="#">Blog</a></nav>
   <div class="actions"><button>Log In</button><button>Create My Resume</button></div>
+</div>
+
+<div class="toolbar">
+  <h1 class="title">Template Builder</h1>
+  <div class="tb-actions">
+    <button class="secondary">Load Example</button>
+    <button class="secondary">Import Resume</button>
+    <button class="secondary">Save to Hub</button>
+    <button class="primary">Download PDF</button>
+    <button class="more" aria-label="More actions">···</button>
+  </div>
 </div>

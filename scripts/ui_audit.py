@@ -1,13 +1,18 @@
 #!/usr/bin/env python3
-"""Audit a web codebase across the twelve UI-professionalism dimensions.
+"""Audit a web codebase across the eighteen UI-professionalism dimensions.
 
 Read-only. Prints counts, example files, and a verdict per dimension so you can
 spend the effort where it will actually be felt — on a real codebase two or
-three of the ten are usually already handled.
+three of them are usually already handled.
 
     python3 ui_audit.py --root .
     python3 ui_audit.py --root . --json          # machine-readable
-    python3 ui_audit.py --root . --dimension 12  # one dimension, all matches
+    python3 ui_audit.py --root . --dimension 13  # one dimension, all matches
+
+Dimensions 13-18 are the phone-width set. Static analysis only gets you to the
+suspects there — layout bugs are defined by a viewport, so confirm them by
+opening the app at 390px and by running scripts/overlap_sweep.mjs, which
+measures the real boxes.
 
 Every count is a hypothesis, not a verdict. Confirm in the code before acting:
 a `title` attribute on a text button is fine, and a spinner inside a submit
@@ -113,6 +118,47 @@ def audit(root: Path) -> list[Finding]:
         r"|window\.print\(|jsPDF|html2canvas|puppeteer|playwright[^\n]{0,40}pdf"
         r"|\.pdf\(\)|printToPDF", re.I)
 
+    # --- 13: bars that lock a height while allowing their contents to wrap ---
+    # The two properties are usually NOT on the same element: the height is on
+    # the bar and the wrap is on a child group inside it, a few dozen lines
+    # apart. So this deliberately crosses brace boundaries, and gets its
+    # precision instead from the height being bar-sized (32-96px) and from a
+    # bounded lookahead.
+    bar_height = re.compile(r"[^-\w]height:\s*(\d{2})\s*[,;\n]")
+    wrap_nearby = re.compile(r"flex-?[Ww]rap:\s*[\"']?wrap")
+    # A responsive flag that exists. Counting its USES is what matters (below).
+    bp_flag_decl = re.compile(
+        r"(?:const|let)\s*\[?\s*(is[MN]obile|isNarrow|isPhone|narrow|isSmall|isCompact)\b")
+    # --- 14: a fit-to-width scale that cannot work -------------------------
+    scale_transform = re.compile(r"transform:\s*[\"'`]?\s*scale\(")
+    scale_floor = re.compile(r"Math\.max\(\s*0?\.\d+\s*,[^)]{0,80}(?:scale|Width|width)")
+    origin_center = re.compile(r"transformOrigin:\s*[\"'](?:top\s+center|center)")
+    # --- 15: layout thresholds. Are phone and tablet told apart at all? ----
+    js_breakpoint = re.compile(
+        r"(?:innerWidth|contentRect\.width|\bwidth|\bw)\s*[<>]=?\s*(\d{3,4})\b")
+    css_breakpoint = re.compile(r"(?:max|min)-width:\s*(\d{3,4})px")
+    # --- 16: emoji doing an icon's job -------------------------------------
+    # Only the unambiguous planes drive the verdict: nothing in U+1F000-1FAFF
+    # has a legitimate text use, whereas U+2600-27BF holds glyphs (arrows,
+    # check marks, ✦) that codebases deliberately use as typography.
+    # Escapes rather than literal glyphs on purpose: a range written as [☀-➿]
+    # is unreviewable in a diff, and a stray variation selector pasted into one
+    # silently changes what it matches.
+    EMOJI_PLANE = "\U0001F000-\U0001FAFF"        # no legitimate text use
+    EMOJI_BMP = "☀-➿⬀-⯿"     # mixed: also holds ✓ ✦ → ★
+    emoji_strong = re.compile(f"[{EMOJI_PLANE}]|\\S️")
+    emoji_bmp = re.compile(f"[{EMOJI_BMP}]")
+    # The damning case: an emoji assigned to something literally called an icon.
+    emoji_as_icon = re.compile(
+        f"icon\\s*[:=]\\s*[\"'{{]?\\s*[{EMOJI_PLANE}{EMOJI_BMP}]")
+    # --- 17: hit areas below the thumb minimum ------------------------------
+    padding_px = re.compile(r"padding:\s*[\"'](\d+)px\s+(\d+)px[\"']")
+    font_px = re.compile(r"fontSize:\s*(\d+(?:\.\d+)?)")
+    tiny_font = re.compile(r"fontSize:\s*([0-9](?:\.\d+)?)\b|font-size:\s*([0-9](?:\.\d+)?)px")
+    # --- 18: a row of controls with no hierarchy ---------------------------
+    styled_button = re.compile(r"<button\b[^>]{0,400}?style=\{")
+    variant_prop = re.compile(r"variant\s*=\s*[\"'{]")
+
     f = {
         1: Finding(1, "Skeletons instead of spinners",
                    "spinner sites vs skeleton sites", threshold=3),
@@ -136,6 +182,18 @@ def audit(root: Path) -> list[Finding]:
                     "views that change without resetting their scroller", threshold=1),
         12: Finding(12, "Copy that reads machine-written",
                     "spaced em dashes and vocabulary tells in user-facing text", threshold=3),
+        13: Finding(13, "Primary action survives a phone",
+                    "fixed-height rows that wrap; responsive flags used once", threshold=1),
+        14: Finding(14, "Scaled preview that still clips",
+                    "transform-scaled artifacts and hardcoded scale floors", threshold=1),
+        15: Finding(15, "Phone and tablet told apart",
+                    "distinct layout breakpoints below and above phone width", threshold=1),
+        16: Finding(16, "Emoji standing in for icons",
+                    "pictographic characters in chrome", threshold=1),
+        17: Finding(17, "Tappable hit areas",
+                    "estimated control heights under 44px; sub-10px chrome text", threshold=1),
+        18: Finding(18, "Visual hierarchy in control rows",
+                    "styled buttons with no variant vocabulary", threshold=1),
     }
 
     spinner_files: dict[str, int] = {}
@@ -154,6 +212,17 @@ def audit(root: Path) -> list[Finding]:
     nav_files: set[str] = set()
     dash_files: dict[str, int] = {}
     tell_files: dict[str, int] = {}
+    orphan_bp: dict[str, int] = {}          # 13: flag declared, barely used
+    scale_files: set[str] = set()           # 14
+    js_bps: dict[int, int] = {}             # 15
+    css_bps: dict[int, int] = {}            # 15
+    tablet_only: dict[str, list[int]] = {}  # 15: big files with no phone case
+    emoji_glyphs: dict[str, int] = {}       # 16
+    emoji_icon_files: dict[str, int] = {}   # 16
+    small_targets: dict[str, int] = {}      # 17
+    tiny_text: dict[str, int] = {}          # 17
+    button_files: dict[str, int] = {}       # 18
+    variant_files: set[str] = set()         # 18
 
     for path in iter_sources(root):
         try:
@@ -212,6 +281,56 @@ def audit(root: Path) -> list[Finding]:
         if nav_change.search(text):
             nav_files.add(rel)
 
+        # --- 13 (part 1: fixed-height bars whose children wrap) -------------
+        for m in bar_height.finditer(text):
+            if not 32 <= int(m.group(1)) <= 96:
+                continue
+            if wrap_nearby.search(text, m.end(), m.end() + 1500):
+                bump(f[13], 1)
+
+        # --- 14 ------------------------------------------------------------
+        if scale_transform.search(text):
+            scale_files.add(rel)
+            # A centred origin is only wrong when the wrapper is not sized to
+            # the scaled box, but it reliably co-occurs with that mistake.
+            n14 = len(scale_floor.findall(text)) + len(origin_center.findall(text))
+            bump(f[14], n14 or 1)
+        elif n := len(scale_floor.findall(text)):
+            bump(f[14], n)
+
+        # --- 15 ------------------------------------------------------------
+        for m in js_breakpoint.finditer(text):
+            v = int(m.group(1))
+            if 320 <= v <= 1600:
+                js_bps[v] = js_bps.get(v, 0) + 1
+        for m in css_breakpoint.finditer(text):
+            v = int(m.group(1))
+            if 320 <= v <= 1600:
+                css_bps[v] = css_bps.get(v, 0) + 1
+
+        # --- 17 ------------------------------------------------------------
+        for m in padding_px.finditer(text):
+            pad_y = int(m.group(1))
+            # Nearest declared font size in the same style object, else assume
+            # a 14px default. Estimated box = text line + both paddings.
+            window = text[max(0, m.start() - 220): m.end() + 220]
+            fs = font_px.search(window)
+            size = float(fs.group(1)) if fs else 14.0
+            if size * 1.4 + pad_y * 2 < 44:
+                small_targets[rel] = small_targets.get(rel, 0) + 1
+                bump(f[17], 1)
+        for m in tiny_font.finditer(text):
+            raw = next((g for g in m.groups() if g), None)
+            if raw and float(raw) < 10:
+                tiny_text[rel] = tiny_text.get(rel, 0) + 1
+                bump(f[17], 1)
+
+        # --- 18 ------------------------------------------------------------
+        if n := len(styled_button.findall(text)):
+            button_files[rel] = n
+        if variant_prop.search(text):
+            variant_files.add(rel)
+
         # Strip comments before looking at copy: an em dash in a code comment is
         # invisible to users, and counting it would drown the real signal.
         prose = jsx_comment.sub(" ", block_comment.sub(" ", text))
@@ -222,6 +341,41 @@ def audit(root: Path) -> list[Finding]:
             f[12].files[rel] = n
         if n := len(llm_tell.findall(prose)):
             tell_files[rel] = tell_files.get(rel, 0) + n
+
+        # --- 13 (part 2: the orphan breakpoint) -----------------------------
+        # Counted against comment-stripped source on purpose. The prose ABOVE a
+        # responsive flag almost always names it two or three times explaining
+        # itself, which is exactly enough to hide a flag that is only really
+        # used once. Counting raw text made this check miss a live example.
+        lines = text.count("\n") + 1
+        for m in bp_flag_decl.finditer(prose):
+            flag = m.group(1)
+            uses = len(re.findall(rf"\b{re.escape(flag)}\b", prose))
+            # Declaration + one real use == 2. A large component whose own
+            # breakpoint flag is used once made ONE region responsive and left
+            # the rest of the file at desktop width.
+            if lines >= 400 and uses <= 3:
+                orphan_bp[rel] = uses
+                bump(f[13], 1)
+
+        # --- 15 (per file) --------------------------------------------------
+        # The codebase-wide breakpoint list hides this: an app can have plenty
+        # of phone breakpoints overall and still contain one big layout
+        # component that only ever asks "narrower than a desktop?".
+        mine = {int(m.group(1)) for m in js_breakpoint.finditer(prose)
+                if 320 <= int(m.group(1)) <= 1600}
+        if mine and lines >= 400 and min(mine) >= 700:
+            tablet_only[rel] = sorted(mine)
+
+        # --- 16 --- against comment-stripped source: a 🎉 in a code comment
+        # is not shipped UI, and counting it would bury the real hits.
+        for ch in emoji_strong.findall(prose):
+            emoji_glyphs[ch] = emoji_glyphs.get(ch, 0) + 1
+            bump(f[16], 1)
+        for ch in emoji_bmp.findall(prose):
+            emoji_glyphs[ch] = emoji_glyphs.get(ch, 0) + 1
+        if n := len(emoji_as_icon.findall(prose)):
+            emoji_icon_files[rel] = n
 
     # --- dimension 1: the ratio is the signal, not the raw spinner count -----
     f[1].count = sum(spinner_files.values())
@@ -374,6 +528,108 @@ def audit(root: Path) -> list[Finding]:
         "No em dashes or vocabulary tells in copy. Worth keeping that way with a "
         "test — this is the kind of thing that creeps back one string at a time."
     )
+
+    # --- dimension 13 -------------------------------------------------------
+    f[13].note = (
+        f"{f[13].count} suspect(s): rows that fix a height while letting their "
+        "contents wrap, plus components that declare a breakpoint flag and "
+        "barely use it."
+        + ("  ⚠ orphan breakpoint flag in "
+           + ", ".join(f"{p} ({n} use(s))" for p, n in sorted(orphan_bp.items())[:3])
+           + " — one region was made responsive and the rest of the file is "
+             "still desktop-only. Check the header/toolbar first: that is where "
+             "the primary action goes missing."
+           if orphan_bp else "")
+        + "  Confirm in a browser at 390px — this one is only ever proved by "
+          "measuring, so run overlap_sweep.mjs."
+    )
+
+    # --- dimension 14 -------------------------------------------------------
+    f[14].note = (
+        "No transform-scaled preview surfaces found."
+        if not scale_files and not f[14].count else
+        f"{len(scale_files)} file(s) scale a fixed-size artifact to fit. "
+        "`transform: scale()` shrinks paint but NOT the layout box, so a "
+        "centred overflow container clips and the leading edge cannot be "
+        "scrolled to. Check that the wrapper is sized to naturalWidth × scale "
+        "(or use `zoom`), and that any Math.max() floor is derived from the "
+        "narrowest supported viewport rather than pinned to a tablet."
+    )
+    f[14].verdict = f[14].count > 0
+
+    # --- dimension 15 -------------------------------------------------------
+    all_bps = sorted(set(js_bps) | set(css_bps))
+    phone_bps = [b for b in all_bps if b <= 700]
+    f[15].count = len(all_bps)
+    f[15].note = (
+        ("No layout breakpoints found at all — the app is one layout at every "
+         "width." if not all_bps else
+         f"Breakpoints in use: {', '.join(str(b) for b in all_bps)}. ")
+        + ("⚠ None below 700px, so 'not desktop' is a single case and a phone "
+           "gets the tablet layout — a vertical rail that costs 7% of a tablet "
+           "costs 14% of a 390px screen, and a drawer over the content becomes "
+           "a modal the user has to dismiss to do anything."
+           if all_bps and not phone_bps else
+           f"{len(phone_bps)} phone-width breakpoint(s) — the two cases are "
+           "distinguished somewhere; confirm the layouts actually differ."
+           if phone_bps else "")
+        + ("  ⚠ but these large component(s) switch layout on a single "
+           "non-phone threshold: "
+           + ", ".join(f"{p} ({'/'.join(str(b) for b in bps)})"
+                       for p, bps in sorted(tablet_only.items())[:4])
+           + " — a codebase-wide phone breakpoint does not help a component "
+             "that never asks the question."
+           if tablet_only else "")
+    )
+    f[15].files = {p: 1 for p in tablet_only}
+    f[15].verdict = (bool(all_bps) and not phone_bps) or bool(tablet_only)
+
+    # --- dimension 16 -------------------------------------------------------
+    strong = {g: n for g, n in emoji_glyphs.items() if emoji_strong.fullmatch(g)}
+    f[16].count = sum(strong.values())
+    shown = ", ".join(g for g, _ in sorted(strong.items(), key=lambda kv: -kv[1])[:12])
+    f[16].note = (
+        (f"{f[16].count} emoji in non-comment source: {shown}. " if strong else
+         "No unambiguous emoji in source. ")
+        + (f"⚠ {sum(emoji_icon_files.values())} assigned directly to an `icon` "
+           f"field/prop ({', '.join(sorted(emoji_icon_files)[:3])}) — that is "
+           "the chrome, not content. "
+           if emoji_icon_files else "")
+        + "Emoji are a colour font: they cannot take currentColor, cannot match "
+          "a stroke weight, and render differently per OS. In user CONTENT they "
+          "are fine — only chrome needs converting."
+    )
+    f[16].verdict = bool(emoji_icon_files) or f[16].count >= 3
+
+    # --- dimension 17 -------------------------------------------------------
+    n_small = sum(small_targets.values())
+    n_tiny = sum(tiny_text.values())
+    f[17].note = (
+        f"{n_small} control(s) with an estimated box under 44px, "
+        f"{n_tiny} font size(s) below 10px. "
+        + ("The 44×44 minimum is about a fingertip, not taste — a 26px button "
+           "is comfortable with a mouse and unreliable with a thumb, which is "
+           "why it survives development. Estimates here are padding+font only; "
+           "overlap_sweep.mjs measures the real boxes."
+           if n_small or n_tiny else "Nothing obviously undersized.")
+    )
+    f[17].verdict = n_small >= 5 or n_tiny > 0
+
+    # --- dimension 18 -------------------------------------------------------
+    flat = {p: n for p, n in button_files.items() if n >= 4 and p not in variant_files}
+    f[18].count = len(flat)
+    f[18].files = flat
+    f[18].note = (
+        f"{len(flat)} file(s) render 4+ inline-styled buttons with no variant "
+        "prop anywhere — so every control carries equal weight and nothing "
+        "reads as primary. Rank them: one primary per screen, the rest "
+        "secondary/ghost, destructive its own variant and never the primary."
+        if flat else
+        f"{len(variant_files)} file(s) use a variant vocabulary. Spot-check the "
+        "densest control row anyway: blur the screenshot, and if you cannot "
+        "tell where to click, the hierarchy is not doing its job."
+    )
+    f[18].verdict = bool(flat)
 
     # 5 is judgement, not grep — named so it is not silently forgotten.
     f[5] = Finding(5, "Polished finish", "requires looking at the screen", count=1,

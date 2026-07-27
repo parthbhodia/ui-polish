@@ -1,11 +1,21 @@
 #!/usr/bin/env node
 /**
- * Sweep viewport widths and report overlapping interactive controls.
+ * Sweep viewport widths and report interactive controls that overlap, escape
+ * the viewport, or are too small to tap.
  *
  * Layout bugs hide between breakpoints. A header looks right at 1440 and right
  * at 390, and collides at 900 where nobody opened it. This walks a range of
- * widths, takes every visible link and button inside a container, and
- * intersects their bounding boxes — any intersection is a bug you can see.
+ * widths and measures every visible link and button inside a container:
+ *
+ *   overlap      two controls' boxes intersect — you can see it
+ *   off-viewport a control's box lies outside the viewport and no scrollable
+ *                ancestor can reach it (skill dimension 13). This is the case
+ *                a document-overflow check MISSES: an `overflow: hidden`
+ *                somewhere up the tree crops the control silently, with no
+ *                scrollbar and no error, so the page looks fine and the button
+ *                is simply not there.
+ *   small-target a control under the 44x44 minimum (dimension 17). Reported at
+ *                every width, counted as a failure only at touch widths.
  *
  *   node overlap_sweep.mjs --url http://localhost:4321/ --selector "header"
  *
@@ -16,6 +26,8 @@
  *   --shots      directory to write one screenshot per width
  *   --chrome     explicit Chromium binary (when Playwright's bundled one is absent)
  *   --wait       ms to settle after load (default 600)
+ *   --min-tap    minimum hit area in px (default 44; 0 disables the check)
+ *   --touch-max  widths at or below this count tap failures (default 640)
  *
  * Exits non-zero when it finds something, so it works as a check in a script.
  *
@@ -73,6 +85,10 @@ const selector = arg("selector", "body");
 const shotsDir = arg("shots");
 const waitMs = Number(arg("wait", "600"));
 const executablePath = arg("chrome");
+const minTap = Number(arg("min-tap", "44"));
+// Above this width a 30px button is a mouse target, not a bug. Below it, a
+// finger has to hit the same box.
+const touchMax = Number(arg("touch-max", "640"));
 // A spread across the widths where these bugs actually live: either side of the
 // common breakpoints, plus the awkward middle nobody tests.
 const widths = (arg("widths", "1440,1280,1180,1130,1024,1023,900,820,768,767,600,390"))
@@ -90,7 +106,7 @@ for (const width of widths) {
   await page.goto(url, { waitUntil: "networkidle", timeout: 45000 }).catch(() => {});
   await page.waitForTimeout(waitMs);
 
-  const result = await page.evaluate((sel) => {
+  const result = await page.evaluate(({ sel, minTap }) => {
     const root = document.querySelector(sel);
     if (!root) return { error: `no element matches ${sel}` };
 
@@ -101,14 +117,53 @@ for (const width of widths) {
              cs.opacity !== "0" && r.width > 0 && r.height > 0;
     };
 
+    // A control outside the viewport is only a bug if the user cannot get to
+    // it. Inside a horizontal rail — the correct fix for dimension 8 — being
+    // off-screen is the design, so walk up and let any scrollable ancestor
+    // vouch for it. Without this the sweep would flag every rail it sees.
+    const reachable = (el) => {
+      for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+        const ox = getComputedStyle(p).overflowX;
+        if (ox === "auto" || ox === "scroll") return true;
+      }
+      return false;
+    };
+
+    // The sharper case, and the one a viewport check alone misses: an ancestor
+    // hides its overflow, so the control is laid out, painted nowhere, and
+    // silently unhittable. No scrollbar, no console error. A toolbar that
+    // fixes its height while its contents wrap produces exactly this, and the
+    // control that disappears is the last one in DOM order — conventionally
+    // the primary. Half-cut counts too: a button sliced down the middle is not
+    // a button you can read.
+    const clipped = (el, r) => {
+      for (let p = el.parentElement; p && p !== document.documentElement; p = p.parentElement) {
+        const cs = getComputedStyle(p);
+        const hx = cs.overflowX === "hidden" || cs.overflowX === "clip";
+        const hy = cs.overflowY === "hidden" || cs.overflowY === "clip";
+        if (!hx && !hy) continue;
+        const pr = p.getBoundingClientRect();
+        if (hx && (r.left >= pr.right - 1 || r.right <= pr.left + 1)) return true;
+        if (hy && (r.top >= pr.bottom - 1 || r.bottom <= pr.top + 1)) return true;
+        if (hx && r.right > pr.right + 1 && pr.right - r.left < r.width / 2) return true;
+        if (hy && r.bottom > pr.bottom + 1 && pr.bottom - r.top < r.height / 2) return true;
+      }
+      return false;
+    };
+
     const items = Array.from(root.querySelectorAll("a, button, [role='button'], input, select"))
       .filter(visible)
       // A control nested inside another is not an overlap, it is composition.
       .filter((el, _, all) => !all.some((o) => o !== el && o.contains(el)))
-      .map((el) => ({
-        label: (el.getAttribute("aria-label") || el.textContent || el.tagName).trim().slice(0, 28),
-        r: el.getBoundingClientRect(),
-      }))
+      .map((el) => {
+        const r = el.getBoundingClientRect();
+        return {
+          label: (el.getAttribute("aria-label") || el.textContent || el.tagName).trim().slice(0, 28),
+          r,
+          reachable: reachable(el),
+          clipped: clipped(el, r),
+        };
+      })
       .filter((x) => x.label);
 
     const overlaps = [];
@@ -122,27 +177,54 @@ for (const width of widths) {
         }
       }
     }
+
+    const vw = window.innerWidth;
+    const offscreen = items
+      .filter((x) => x.clipped ||
+                     (!x.reachable && (x.r.right > vw + 1 || x.r.left < -1)))
+      .map((x) => `${x.label} @ ${Math.round(x.r.left)}..${Math.round(x.r.right)}` +
+                  `${x.clipped ? " [clipped by ancestor]" : ` [past vw ${vw}]`}`);
+
+    const small = minTap <= 0 ? [] : items
+      .filter((x) => x.r.width < minTap || x.r.height < minTap)
+      .map((x) => `${x.label} ${Math.round(x.r.width)}×${Math.round(x.r.height)}`);
+
     return {
       overlaps,
+      offscreen,
+      small,
       controls: items.length,
       // A rail must scroll inside itself; widening the document is the bug.
       docOverflow: document.documentElement.scrollWidth > window.innerWidth + 1,
     };
-  }, selector);
+  }, { sel: selector, minTap });
 
   if (result.error) {
     console.log(`${String(width).padStart(5)}px  ${result.error}`);
     problems.push(`${width}px: ${result.error}`);
   } else {
+    const isTouch = width <= touchMax;
     const flags = [];
     if (result.overlaps.length) flags.push(`overlaps=${result.overlaps.length}`);
+    if (result.offscreen.length) flags.push(`off-viewport=${result.offscreen.length}`);
+    if (result.small.length) flags.push(`small-targets=${result.small.length}${isTouch ? "" : " (mouse width, not counted)"}`);
     if (result.docOverflow) flags.push("document-overflow");
     if (pageErrors.length) flags.push(`pageerrors=${pageErrors.length}`);
+    const detail = [...result.overlaps, ...result.offscreen,
+                    ...(isTouch ? result.small : [])].join(", ");
     console.log(
       `${String(width).padStart(5)}px  controls=${String(result.controls).padStart(3)}  ` +
-      (flags.length ? `${flags.join(" ")}  → ${result.overlaps.join(", ")}` : "clean"),
+      (flags.length ? `${flags.join(" ")}${detail ? `  → ${detail}` : ""}` : "clean"),
     );
     if (result.overlaps.length) problems.push(`${width}px: ${result.overlaps.join(", ")}`);
+    if (result.offscreen.length) {
+      problems.push(`${width}px: unreachable off-viewport control(s): ${result.offscreen.join(", ")}`);
+    }
+    // Only a failure where a finger is doing the tapping. At desktop widths
+    // these are reported so you can see them and left out of the exit code.
+    if (isTouch && result.small.length) {
+      problems.push(`${width}px: hit area under ${minTap}px: ${result.small.join(", ")}`);
+    }
     if (result.docOverflow) problems.push(`${width}px: horizontal document overflow`);
     for (const e of pageErrors) problems.push(`${width}px pageerror: ${e}`);
   }

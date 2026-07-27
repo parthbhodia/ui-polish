@@ -8,10 +8,36 @@
         gap:36px; pointer-events:none; }
   nav a { pointer-events:auto; text-decoration:none; color:#111 }
   .actions { display:flex; gap:16px }
+
+  /* ---- dimensions 13 + 17: the toolbar that eats its own primary ---- */
+  .toolbar { display:flex; align-items:flex-start; gap:12px;
+             /* Bug 1: a locked height on a row whose contents may wrap. The
+                wrapped rows still exist in layout; they are simply not shown,
+                and nothing anywhere reports it. */
+             height:52px; overflow:hidden;
+             padding:8px 20px; border-top:1px solid #ddd; }
+  /* Bug 2: no min-width:0, so the title refuses to shrink and squeezes the
+     actions into a column instead of truncating itself. */
+  .title { flex:0 0 auto; font-size:15px; font-weight:700; margin:0; line-height:36px }
+  .tb-actions { display:flex; gap:8px; flex-wrap:wrap; justify-content:flex-end }
+  /* Bug 3: ~26px tall. Comfortable with a mouse, unreliable with a thumb. */
+  .tiny { padding:5px 11px; font-size:12px; border:1px solid #ccc;
+          background:#fff; border-radius:6px; white-space:nowrap }
+  .primary { background:#2563eb; color:#fff; border-color:#2563eb }
 </style>
 <div class="bar">
   <a href="#">BrandLogo</a>
   <nav><a href="#">Features</a><a href="#">Resume</a><a href="#">Cover Letter</a>
        <a href="#">ATS Checker</a><a href="#">Blog</a></nav>
   <div class="actions"><button>Log In</button><button>Create My Resume</button></div>
+</div>
+
+<div class="toolbar">
+  <h1 class="title">Template Builder</h1>
+  <div class="tb-actions">
+    <button class="tiny">Load Example</button>
+    <button class="tiny">Import Resume</button>
+    <button class="tiny">Save to Hub</button>
+    <button class="tiny primary">Download PDF</button>
+  </div>
 </div>

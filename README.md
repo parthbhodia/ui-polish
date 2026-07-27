@@ -1,7 +1,7 @@
 # ui-polish
 
-A Claude Code skill for the ten things that separate a working app from one
-that actually looks finished.
+A Claude Code skill for the eighteen things that separate a working app from
+one that actually looks finished.
 
 ![before/after](assets/hero.png)
 
@@ -11,7 +11,7 @@ a production app in one session, and it made a real difference. Figured the
 actual value wasn't the one-off fix, it was the process — so I turned it into
 a skill instead of a memory I'd lose next project.
 
-## the ten
+## the eighteen
 
 | # | what's wrong | what fixes it |
 |---|---|---|
@@ -25,6 +25,21 @@ a skill instead of a memory I'd lose next project.
 | 8 | filter chips stack four deep on a phone | one swipeable rail |
 | 9 | click, then wait for a fetch that could've started on hover | prefetch on intent |
 | 10 | thirty font sizes, some of them 12.5px | one ladder, everything snapped to it |
+| 11 | Next at the bottom of step 5 opens step 6 at the bottom | reset the scroll container on every view change |
+| 12 | copy sprinkled with ` — ` and "seamlessly" | rewrite the tells, pin it with a test |
+| 13 | the Download button is off the edge of your phone | one primary stays visible, the rest go in an overflow menu |
+| 14 | a "fit to width" preview that still clips, and won't scroll left | scale layout, not just paint — `transform` doesn't move the box |
+| 15 | your phone gets the tablet layout | two breakpoints, not one |
+| 16 | 📝 🎨 🔍 doing the job of an icon set | one stroked SVG set, `currentColor` |
+| 17 | 26px buttons and 8px labels | 44×44 minimum, because it's a fingertip |
+| 18 | six identical grey buttons, nothing looks primary | rank them — one primary per screen |
+
+**13–18 only exist below ~700px.** They came out of a phone screenshot of a
+resume editor where the top bar had wrapped into itself, the preview was cut
+off mid-word, and the one button the whole page existed for had scrolled off
+the right edge. None of it was visible on a desktop. If you only audit at the
+width you develop at, you will not find any of these — which is why the audit
+now tells you to open the thing at 390px before reading any code.
 
 ## a real one, not a mockup
 
