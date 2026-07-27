@@ -168,6 +168,7 @@ for (const width of widths) {
       .map((el) => {
         const r = el.getBoundingClientRect();
         return {
+          el,
           label: (el.getAttribute("aria-label") || el.textContent || el.tagName).trim().slice(0, 28),
           r,
           reachable: reachable(el),
@@ -195,9 +196,25 @@ for (const width of widths) {
       .map((x) => `${x.label} @ ${Math.round(x.r.left)}..${Math.round(x.r.right)}` +
                   `${x.clipped ? " [clipped by ancestor]" : ` [past vw ${vw}]`}`);
 
+    // Component libraries wrap a bare <input> in a padded control root and
+    // wire clicks on the padding through to it — MUI, Mantine, Chakra all do.
+    // Measuring the <input> alone reports a 22px target for a control the
+    // finger hits at 44px. Measured against a real app, that was ~90 false
+    // positives on one page. So for an input, credit the nearest ancestor
+    // that is taller and still tight around it.
+    const tapBox = (el, r) => {
+      if (el.tagName !== "INPUT" && el.tagName !== "SELECT") return r;
+      for (let p = el.parentElement, hops = 0; p && hops < 3; p = p.parentElement, hops++) {
+        const pr = p.getBoundingClientRect();
+        if (pr.height > r.height && pr.height <= r.height + 40 && pr.width <= r.width + 40) return pr;
+      }
+      return r;
+    };
+
     const small = minTap <= 0 ? [] : items
-      .filter((x) => x.r.width < minTap || x.r.height < minTap)
-      .map((x) => `${x.label} ${Math.round(x.r.width)}×${Math.round(x.r.height)}`);
+      .map((x) => ({ ...x, t: tapBox(x.el, x.r) }))
+      .filter((x) => x.t.width < minTap || x.t.height < minTap)
+      .map((x) => `${x.label} ${Math.round(x.t.width)}×${Math.round(x.t.height)}`);
 
     return {
       overlaps,
