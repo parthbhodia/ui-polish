@@ -136,11 +136,21 @@ for (const width of widths) {
     // control that disappears is the last one in DOM order — conventionally
     // the primary. Half-cut counts too: a button sliced down the middle is not
     // a button you can read.
+    // Per-axis, and a scrollable ancestor seen on the way up cancels the check
+    // for that axis. Without that cancellation this fires on every control
+    // below the fold of a scroll container — a scroll pane almost always sits
+    // inside an `overflow: hidden` shell, so the element IS outside the
+    // shell's box and IS perfectly reachable. Measured against a real app,
+    // the uncancelled version reported 156 false positives on one page.
     const clipped = (el, r) => {
+      let scrollX = false, scrollY = false;
       for (let p = el.parentElement; p && p !== document.documentElement; p = p.parentElement) {
         const cs = getComputedStyle(p);
-        const hx = cs.overflowX === "hidden" || cs.overflowX === "clip";
-        const hy = cs.overflowY === "hidden" || cs.overflowY === "clip";
+        const ox = cs.overflowX, oy = cs.overflowY;
+        if (ox === "auto" || ox === "scroll") scrollX = true;
+        if (oy === "auto" || oy === "scroll") scrollY = true;
+        const hx = !scrollX && (ox === "hidden" || ox === "clip");
+        const hy = !scrollY && (oy === "hidden" || oy === "clip");
         if (!hx && !hy) continue;
         const pr = p.getBoundingClientRect();
         if (hx && (r.left >= pr.right - 1 || r.right <= pr.left + 1)) return true;
