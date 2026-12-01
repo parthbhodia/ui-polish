@@ -63,6 +63,7 @@ because `min-width: 768px` and `max-width: 768px` both match at exactly
 
 ```bash
 git clone https://github.com/parthbhodia/ui-polish.git ~/.claude/skills/ui-polish
+ln -s ~/.claude/skills/ui-polish/groundwork ~/.claude/skills/groundwork   # optional, see below
 ```
 
 Then just describe the problem — "this feels unfinished," "why does the page
@@ -120,6 +121,21 @@ never would have found just clicking around. The patterns in here are what
 survived that, mistakes included — like the reduced-motion CSS that looked
 right but never actually stopped the animation, or the optimistic update
 that skipped the cache and kept resurrecting a row after a page switch.
+
+## and groundwork, for the stuff nobody sees
+
+ui-polish is about how an app looks. The `groundwork/` folder in this repo is
+the other half: what it costs, who can reach it, and whether what it tells
+people is true. Day 0 setup for a new project, four questions to ask on every
+change, and the traps that cost real money on the same app, with the numbers.
+
+It started with a $48 hosting bill. $41 of it was one side card on a public job
+page that downloaded a 5 MB list on every render, while crawlers rendered those
+pages about twice a second. Every test passed.
+
+Claude Code only finds skills one folder deep, so link it next to ui-polish
+(the second line of the install above). Details are in
+[`groundwork/README.md`](groundwork/README.md).
 
 ## license
 
