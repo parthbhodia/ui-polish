@@ -14,6 +14,10 @@ matters as much as the fixing: on a real codebase you will usually find that
 three or four are already handled and two are much worse than anyone thought.
 Guessing wastes the effort on the wrong ones.
 
+What the app costs, who can reach it, and whether what it says is true is a
+different job: that is the `groundwork` skill, in this repo's `groundwork/`
+folder.
+
 Six of the eighteen (#13–#18) only show up below about 700px. If you audit on a
 desktop viewport you will not see any of them, and they are usually the ones a
 user hits first — a phone is most people's first visit.
