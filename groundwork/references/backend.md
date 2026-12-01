@@ -48,8 +48,9 @@ handler stops every other request until it returns.
   minimum length counting letters and digits only. A search for `___` matched
   every row.
 - A trigram index cannot help a search under three characters. Do not send one.
-- **PostgREST returns at most 1,000 rows per request.** A sitemap built from one
-  request stopped at about 1,000 URLs. Page with ranges.
+- **Supabase's API returns at most 1,000 rows per request by default** (the
+  PostgREST `max-rows` setting), with no error. A sitemap built from one request
+  stopped at about 1,000 URLs. Page with ranges.
 - **An index's sort order must match the query's.** `ORDER BY posted_at DESC
   NULLS LAST` cannot use an index built `NULLS FIRST`; the query sorted the
   whole table and hit its timeout.
